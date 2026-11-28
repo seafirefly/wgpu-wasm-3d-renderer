@@ -6,11 +6,13 @@
 - License: [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/)
 - Notice: `gltf/cornell_box/LICENSE.txt`
 
-## Teapot
+## Teapot (decimated)
 
-- Source: [Benedikt Bitterli Rendering Resources](https://benedikt-bitterli.me/resources/)
+- Source: [Benedikt Bitterli Rendering Resources](https://benedikt-bitterli.me/resources/), decimated with Blender
 - License: [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/)
-- Notice: `gltf/teapot/LICENSE.txt`
+- Notice: `gltf/teapot_decimated/LICENSE.txt`
+- Public files: `gltf/teapot_decimated/`
+- Original (full-resolution) teapot is local-only under `resource/private/gltf/teapot/`
 
 ## Poly Haven HDRIs
 
