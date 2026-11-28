@@ -148,8 +148,8 @@ pub struct SceneParameter {
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum SceneModel {
-    #[default]
     CornellBox,
+    #[default]
     Teapot,
     #[cfg(debug_assertions)]
     Torus,
@@ -172,10 +172,10 @@ impl SceneModel {
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum SkyBoxType {
-    #[default]
     Kloofendal48dPartlyCloudy,
     #[cfg(debug_assertions)]
     StudioSmall09,
+    #[default]
     Fireplace,
 }
 
@@ -271,14 +271,14 @@ impl SceneParameter {
         Self {
             // camera
             eye_location: glam::Vec3 {
-                x: 0.0,
-                y: -7.0,
-                z: 4.5,
+                x: 12.0,
+                y: 0.0,
+                z: 3.0,
             },
             eye_direction: glam::Vec3 {
-                x: 0.0,
-                y: 2.0,
-                z: -1.0,
+                x: -12.0,
+                y: 0.0,
+                z: 0.0,
             },
             fov_y_degrees: 60.0,
             // light
@@ -296,7 +296,7 @@ impl SceneParameter {
             deferred_debug_type: 0,
             background_color: [0.0, 0.0, 0.0, 1.0],
             // sky box
-            is_use_sky_box: false,
+            is_use_sky_box: true,
             sky_box_type: SkyBoxType::default(),
             requested_sky_box_type: None,
             sky_box_resolution: SkyBoxResolution::default(),
