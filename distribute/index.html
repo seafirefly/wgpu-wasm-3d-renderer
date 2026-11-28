@@ -1,11 +1,12 @@
 <!DOCTYPE html>
 <html>
   <head>
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
     
 <script type="module">
-import init, * as bindings from '/wgpu-wasm-3d-renderer/wgpu-wasm-3d-renderer-e168d0b8d1c837f2.js';
+import init, * as bindings from '/wgpu-wasm-3d-renderer/wgpu-wasm-3d-renderer-3447a9436c116e07.js';
 
-const wasm = await init({ module_or_path: '/wgpu-wasm-3d-renderer/wgpu-wasm-3d-renderer-ee4858e62d1d3d71_bg.wasm' });
+const wasm = await init({ module_or_path: '/wgpu-wasm-3d-renderer/wgpu-wasm-3d-renderer-e5e01ef517c74dc7_bg.wasm' });
 
 
 window.wasmBindings = bindings;
@@ -14,9 +15,9 @@ window.wasmBindings = bindings;
 dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
 
 </script>
-    <link rel="stylesheet" href="/wgpu-wasm-3d-renderer/index-313d8190f9aa9feb.css" integrity="sha384-HEL4+70zmJ5B6K9/sgmwYqmiWc02Nen6tXzHv5lf0JMO3djpJKdoXKUiKwzHXdbq"/>
+    <link rel="stylesheet" href="/wgpu-wasm-3d-renderer/index-df5f7deccf9093b6.css" integrity="sha384-7J3ed7PryXQ/uDmCl00H9IclYpL2WkMmy+C/s7rMipAeOystQKBALLEZUgrpK4Ve"/>
     
-  <link rel="modulepreload" href="/wgpu-wasm-3d-renderer/wgpu-wasm-3d-renderer-e168d0b8d1c837f2.js" crossorigin="anonymous" integrity="sha384-FZWYyYz0U6Z+KhSUcTzgV2ScNjaTmGpnYMdIqIOaoltSAOMrC9u+1Zu+Du32KM/e"><link rel="preload" href="/wgpu-wasm-3d-renderer/wgpu-wasm-3d-renderer-ee4858e62d1d3d71_bg.wasm" crossorigin="anonymous" integrity="sha384-yv3U30ETMvmvoL23hZE5c9wWmDpVTjmRS7ucgMGl6Qmlx0CcXKPP1WmR9TVUzuBM" as="fetch" type="application/wasm"></head>
+  <link rel="modulepreload" href="/wgpu-wasm-3d-renderer/wgpu-wasm-3d-renderer-3447a9436c116e07.js" crossorigin="anonymous" integrity="sha384-Yblu33IPhfgfu+Fbx2yxY2gbkqe3SsbnTcGYz3nuN0yG6HPLZu0VjXNL3svaKQmv"><link rel="preload" href="/wgpu-wasm-3d-renderer/wgpu-wasm-3d-renderer-e5e01ef517c74dc7_bg.wasm" crossorigin="anonymous" integrity="sha384-f5W9v9MhdxPWYKBFq7/GuHo4ddfsazFBjAyrExbS/U22JJnHSIejV6S//PTrGliL" as="fetch" type="application/wasm"></head>
   <body>
     <canvas id = "canvas" oncontextmenu="return false;" tabindex="1">
   </body>

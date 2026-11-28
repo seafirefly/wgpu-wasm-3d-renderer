@@ -861,8 +861,8 @@ fn help(parent: &web_sys::Element) {
     let content = dialog(parent, "help", "Help");
 
     let controls = accordion(&content, "help-controls", "Controls", true);
-    append(&controls, &text_block("Rotate: drag with the left or right mouse button"));
-    append(&controls, &text_block("Zoom: mouse wheel"));
+    append(&controls, &text_block("Rotate: drag with the left or right mouse button, or one finger"));
+    append(&controls, &text_block("Zoom: mouse wheel, or pinch with two fingers"));
     append(&controls, &text_block("Move: W / A / S / D keys"));
 
     let license = accordion(&content, "help-license", "License", true);

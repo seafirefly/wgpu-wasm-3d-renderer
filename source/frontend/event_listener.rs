@@ -16,6 +16,24 @@ pub struct ControlResponseJs {
     pub on_a: bool,
     pub on_s: bool,
     pub on_d: bool,
+    pub touch_x: i32,
+    pub touch_y: i32,
+    pub pinch_distance: f64,
+}
+
+const PINCH_ZOOM_FACTOR: f64 = 2.0;
+
+fn touch_point(touches: &web_sys::TouchList, index: u32) -> Option<(i32, i32)> {
+    touches
+        .item(index)
+        .map(|touch| (touch.client_x(), touch.client_y()))
+}
+
+fn pinch_distance(touches: &web_sys::TouchList) -> f64 {
+    match (touch_point(touches, 0), touch_point(touches, 1)) {
+        (Some((x0, y0)), Some((x1, y1))) => f64::hypot((x1 - x0) as f64, (y1 - y0) as f64),
+        _ => 0.0,
+    }
 }
 
 pub fn add_event_listener_control(event_response: &Shared<ControlResponseJs>) {
@@ -125,6 +143,66 @@ pub fn add_event_listener_control(event_response: &Shared<ControlResponseJs>) {
             borrowed.on_w = false;
             borrowed.on_shift = false;
         }) as Box<dyn FnMut(_)>);
+
+    let response_clone_touch: Shared<ControlResponseJs> = event_response.clone();
+
+    let touch_closure: wasm_bindgen::prelude::Closure<dyn FnMut(_)> =
+        wasm_bindgen::closure::Closure::wrap(Box::new(move |event: web_sys::TouchEvent| {
+            let mut borrowed = response_clone_touch.borrow_mut();
+            let touches = event.touches();
+            let touch_count = touches.length();
+            let event_type = event.type_();
+
+            if event_type == "touchend" || event_type == "touchcancel" {
+                borrowed.on_left_click = false;
+                borrowed.movement_x = 0;
+                borrowed.movement_y = 0;
+                borrowed.pinch_distance = 0.0;
+                if let Some((x, y)) = touch_point(&touches, 0) {
+                    borrowed.touch_x = x;
+                    borrowed.touch_y = y;
+                }
+                return;
+            }
+
+            event.prevent_default();
+
+            if touch_count == 1 {
+                if let Some((x, y)) = touch_point(&touches, 0) {
+                    if event_type == "touchstart" {
+                        borrowed.movement_x = 0;
+                        borrowed.movement_y = 0;
+                    } else {
+                        let delta_x = x - borrowed.touch_x;
+                        let delta_y = y - borrowed.touch_y;
+                        borrowed.movement_x = delta_x;
+                        borrowed.movement_y = delta_y;
+                    }
+                    borrowed.touch_x = x;
+                    borrowed.touch_y = y;
+                    borrowed.on_left_click = true;
+                }
+                borrowed.pinch_distance = 0.0;
+            } else if touch_count >= 2 {
+                let distance = pinch_distance(&touches);
+                let previous_distance = borrowed.pinch_distance;
+                if event_type == "touchmove" && previous_distance > 0.0 {
+                    borrowed.on_wheel = true;
+                    borrowed.wheel_delta_y = (previous_distance - distance) * PINCH_ZOOM_FACTOR;
+                }
+                borrowed.pinch_distance = distance;
+                borrowed.on_left_click = false;
+                borrowed.movement_x = 0;
+                borrowed.movement_y = 0;
+            }
+        }) as Box<dyn FnMut(_)>);
+
+    for event_name in ["touchstart", "touchmove", "touchend", "touchcancel"] {
+        canvas
+            .add_event_listener_with_callback(event_name, touch_closure.as_ref().unchecked_ref())
+            .unwrap();
+    }
+    touch_closure.forget();
 
     canvas
         .add_event_listener_with_callback("mousemove", mouse_move_closure.as_ref().unchecked_ref())
