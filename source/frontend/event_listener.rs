@@ -5,8 +5,8 @@ use wasm_bindgen::JsCast;
 
 #[derive(Clone, Copy, Default)]
 pub struct ControlResponseJs {
-    pub movement_x: i32,
-    pub movement_y: i32,
+    pub movement_x: f64,
+    pub movement_y: f64,
     pub on_left_click: bool,
     pub on_right_click: bool,
     pub wheel_delta_y: f64,
@@ -22,6 +22,7 @@ pub struct ControlResponseJs {
 }
 
 const PINCH_ZOOM_FACTOR: f64 = 2.0;
+const TOUCH_DRAG_SENSITIVITY: f64 = 0.5;
 
 fn touch_point(touches: &web_sys::TouchList, index: u32) -> Option<(i32, i32)> {
     touches
@@ -50,8 +51,8 @@ pub fn add_event_listener_control(event_response: &Shared<ControlResponseJs>) {
         wasm_bindgen::closure::Closure::wrap(Box::new(move |event: web_sys::MouseEvent| {
             let mut borrowed = response_clone_mouse.borrow_mut();
 
-            borrowed.movement_x = event.movement_x();
-            borrowed.movement_y = event.movement_y();
+            borrowed.movement_x = event.movement_x() as f64;
+            borrowed.movement_y = event.movement_y() as f64;
             borrowed.on_left_click = event.which() == 1;
             borrowed.on_right_click = event.which() == 3;
 
@@ -155,8 +156,8 @@ pub fn add_event_listener_control(event_response: &Shared<ControlResponseJs>) {
 
             if event_type == "touchend" || event_type == "touchcancel" {
                 borrowed.on_left_click = false;
-                borrowed.movement_x = 0;
-                borrowed.movement_y = 0;
+                borrowed.movement_x = 0.0;
+                borrowed.movement_y = 0.0;
                 borrowed.pinch_distance = 0.0;
                 if let Some((x, y)) = touch_point(&touches, 0) {
                     borrowed.touch_x = x;
@@ -170,13 +171,13 @@ pub fn add_event_listener_control(event_response: &Shared<ControlResponseJs>) {
             if touch_count == 1 {
                 if let Some((x, y)) = touch_point(&touches, 0) {
                     if event_type == "touchstart" {
-                        borrowed.movement_x = 0;
-                        borrowed.movement_y = 0;
+                        borrowed.movement_x = 0.0;
+                        borrowed.movement_y = 0.0;
                     } else {
-                        let delta_x = x - borrowed.touch_x;
-                        let delta_y = y - borrowed.touch_y;
-                        borrowed.movement_x = delta_x;
-                        borrowed.movement_y = delta_y;
+                        let delta_x = (x - borrowed.touch_x) as f64;
+                        let delta_y = (y - borrowed.touch_y) as f64;
+                        borrowed.movement_x = delta_x * TOUCH_DRAG_SENSITIVITY;
+                        borrowed.movement_y = delta_y * TOUCH_DRAG_SENSITIVITY;
                     }
                     borrowed.touch_x = x;
                     borrowed.touch_y = y;
@@ -192,8 +193,8 @@ pub fn add_event_listener_control(event_response: &Shared<ControlResponseJs>) {
                 }
                 borrowed.pinch_distance = distance;
                 borrowed.on_left_click = false;
-                borrowed.movement_x = 0;
-                borrowed.movement_y = 0;
+                borrowed.movement_x = 0.0;
+                borrowed.movement_y = 0.0;
             }
         }) as Box<dyn FnMut(_)>);
 
