@@ -57,14 +57,3 @@ The public release build is configured by `Trunk.release.toml` and outputs to `d
 trunk build --config Trunk.release.toml --release
 trunk serve --config Trunk.release.toml --release
 ```
-
-### Cornell Box
-
-The `resource/public/gltf/cornell_box` scene is a PBRT-to-glTF conversion of the Cornell Box from [Benedikt Bitterli Rendering Resources](https://benedikt-bitterli.me/resources/).
-
-- Source scene: PBRT v4 version
-- Files: `cornell_box_extended.gltf` (used by the renderer), `cornell_box_core.gltf`, `cornell_box.bin`
-- License: [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/)
-- License notice: [`resource/public/gltf/cornell_box/LICENSE.txt`](resource/public/gltf/cornell_box/LICENSE.txt)
-
-The source scene is stated by its original distributor to be in the public domain under CC0. CC0 allows copying, modification, commercial use, and redistribution without permission or attribution. Attribution is encouraged. The scene is therefore suitable for publication in this public repository. The license notice must remain with redistributed copies.
