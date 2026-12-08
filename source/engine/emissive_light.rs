@@ -39,11 +39,8 @@ pub fn collect_emissive_lights(scene: &Scene) -> Vec<EmissiveLight> {
             continue;
         }
 
-        let mut model = glam::Mat4::from_cols_array_2d(&object.world_transform);
-        if scene.parameters.is_convert_y_to_z {
-            let y_to_z = glam::Mat4::from_axis_angle(glam::Vec3::X, std::f32::consts::PI / 2.0);
-            model = y_to_z * model;
-        }
+        let y_to_z = glam::Mat4::from_axis_angle(glam::Vec3::X, std::f32::consts::PI / 2.0);
+        let model = y_to_z * glam::Mat4::from_cols_array_2d(&object.world_transform);
 
         for triangle in mesh.indices.chunks_exact(3) {
             let vertices = [

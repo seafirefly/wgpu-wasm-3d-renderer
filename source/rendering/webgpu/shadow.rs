@@ -69,7 +69,7 @@ pub fn shadow_pass(
             continue;
         }
 
-        update_shadow_mesh_resource(interface, scene, object, shadow_resource);
+        update_shadow_mesh_resource(interface, object, shadow_resource);
 
         let rendering_resource = object.mesh_rendering_resource.as_ref().unwrap().borrow();
         shadow_render_pass.set_bind_group(
@@ -288,11 +288,7 @@ pub fn point_shadow_pass(
         .iter()
         .map(|object| {
             let model = glam::Mat4::from_cols_array_2d(&object.world_transform);
-            if scene.parameters.is_convert_y_to_z {
-                glam::Mat4::from_axis_angle(glam::Vec3::X, std::f32::consts::PI / 2.0) * model
-            } else {
-                model
-            }
+            glam::Mat4::from_axis_angle(glam::Vec3::X, std::f32::consts::PI / 2.0) * model
         })
         .collect();
 
@@ -343,7 +339,6 @@ pub fn point_shadow_pass(
 
 fn update_shadow_mesh_resource(
     interface: &WebGPUInterface,
-    scene: &engine::scene::Scene,
     object: &engine::scene::SceneObject,
     shadow_resource: &WebGPUShadowResource,
 ) {
@@ -377,11 +372,8 @@ fn update_shadow_mesh_resource(
         rendering_resource.shadow_bind_group = Some(bind_group);
     }
 
-    let mut model_matrix = glam::Mat4::from_cols_array_2d(&object.world_transform);
-    if scene.parameters.is_convert_y_to_z {
-        let y_to_z_mat = glam::Mat4::from_axis_angle(glam::Vec3::X, std::f32::consts::PI / 2.0);
-        model_matrix = y_to_z_mat * model_matrix;
-    }
+    let y_to_z_mat = glam::Mat4::from_axis_angle(glam::Vec3::X, std::f32::consts::PI / 2.0);
+    let model_matrix = y_to_z_mat * glam::Mat4::from_cols_array_2d(&object.world_transform);
 
     let mut uniform_total = model_matrix.to_cols_array().to_vec();
     uniform_total.extend_from_slice(&shadow_resource.light_view_projection.to_cols_array());
@@ -406,11 +398,8 @@ fn visit_shadow_world_points(
             continue;
         };
 
-        let mut model_matrix = glam::Mat4::from_cols_array_2d(&object.world_transform);
-        if scene.parameters.is_convert_y_to_z {
-            let y_to_z_mat = glam::Mat4::from_axis_angle(glam::Vec3::X, std::f32::consts::PI / 2.0);
-            model_matrix = y_to_z_mat * model_matrix;
-        }
+        let y_to_z_mat = glam::Mat4::from_axis_angle(glam::Vec3::X, std::f32::consts::PI / 2.0);
+        let model_matrix = y_to_z_mat * glam::Mat4::from_cols_array_2d(&object.world_transform);
 
         for vertex in source_mesh.borrow().vertices.iter() {
             let world_position = (model_matrix * glam::Vec4::from_array(vertex._pos)).truncate();
@@ -433,7 +422,6 @@ pub struct LightViewKey {
     eye_location: [f32; 3],
     eye_direction: [f32; 3],
     directional_light_angle: [f32; 3],
-    is_convert_y_to_z: bool,
     objects: Vec<([[f32; 4]; 4], Option<usize>)>,
 }
 
@@ -443,7 +431,6 @@ impl LightViewKey {
             eye_location: scene.parameters.eye_location.to_array(),
             eye_direction: scene.parameters.eye_direction.to_array(),
             directional_light_angle: scene.parameters.light_parameters.directional_light_angle,
-            is_convert_y_to_z: scene.parameters.is_convert_y_to_z,
             objects: scene
                 .objects
                 .iter()

@@ -143,7 +143,6 @@ pub struct SceneParameter {
     pub is_use_grid: bool,
     // other config
     pub is_first_update: bool,
-    pub is_convert_y_to_z: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -337,7 +336,6 @@ impl SceneParameter {
             is_use_grid: true,
             // other config
             is_first_update: false,
-            is_convert_y_to_z: true,
         }
     }
 }

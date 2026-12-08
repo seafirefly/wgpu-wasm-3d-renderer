@@ -537,13 +537,11 @@ fn update_deferred_gbuffer_shading_resource(
         let mut model_matrix = glam::Mat4::from_cols_array_2d(&object.world_transform);
 
         // Force Y-up to Z-up
-        if scene.parameters.is_convert_y_to_z {
-            let y_to_z_mat: glam::Mat4 = glam::Mat4::from_axis_angle(
-                glam::Vec3::new(1.0, 0.0, 0.0),
-                std::f32::consts::PI / 2.0,
-            );
-            model_matrix = y_to_z_mat * model_matrix;
-        }
+        let y_to_z_mat: glam::Mat4 = glam::Mat4::from_axis_angle(
+            glam::Vec3::new(1.0, 0.0, 0.0),
+            std::f32::consts::PI / 2.0,
+        );
+        model_matrix = y_to_z_mat * model_matrix;
 
         // Create matrices and write buffer
         let view_matrix = glam::Mat4::look_to_rh(eye, direction, glam::Vec3::Z);
