@@ -15,7 +15,9 @@ struct Uniform
     ambient_light         : vec4<f32>,
     // unused; kept so the buffer layout matches forward_shading.rs
     inverse_matrix        : mat4x4<f32>,
-    light_view_projection : mat4x4<f32>,
+    cascade_view_projection : array<mat4x4<f32>, SHADOW_CASCADE_COUNT>,
+    cascade_splits        : vec4<f32>,
+    cascade_camera_forward : vec4<f32>,
     buffer_type           : vec4<f32>,
     camera_position       : vec4<f32>,
     emissive              : vec4<f32>,
@@ -30,7 +32,7 @@ struct Uniform
 @group(1) @binding(3) var          normal_sampler     : sampler;
 @group(1) @binding(4) var          metallic_roughness_texture : texture_2d<f32>;
 @group(1) @binding(5) var          metallic_roughness_sampler : sampler;
-@group(2) @binding(0) var          shadow_texture     : texture_depth_2d;
+@group(2) @binding(0) var          shadow_texture     : texture_depth_2d_array;
 @group(2) @binding(1) var          shadow_sampler     : sampler_comparison;
 @group(2) @binding(2) var          point_shadow_texture : texture_depth_2d_array;
 
@@ -84,7 +86,8 @@ fn fs_main(
     let metallic      : f32       = clamp(mr.b, 0.0, 1.0);
 
     let shadow_visibility : f32 = sample_directional_shadow(
-        shadow_texture, shadow_sampler, inUniform.light_view_projection,
+        shadow_texture, shadow_sampler, inUniform.cascade_view_projection,
+        inUniform.cascade_splits, inUniform.camera_position.xyz, inUniform.cascade_camera_forward.xyz,
         vertex.world_pos, normal, light);
 
     let lighting       = pbr_direct_lighting(normal, view, light, albedo, roughness, metallic);

@@ -24,7 +24,7 @@ pub fn forward_shading_pass(
     let _cpu = interface.gpu_profiler.cpu_scope(GpuPassGroup::BasePass);
     {
         let shadow_resource = global_resources.shadow_resource.as_ref().unwrap();
-        let light_view_projection = shadow_resource.light_view_projection;
+        let cascade_shadow = shadow_resource.cascade_uniform_values;
         let pbr_shader_context: &WebGPUShaderContext = &shader_map
             .entry("ForwardPbr".to_string())
             .or_insert_with(|| create_forward_pbr_shader_context(&interface, shadow_resource));
@@ -36,7 +36,7 @@ pub fn forward_shading_pass(
                     &pbr_shader_context,
                     scene,
                     &scene_object,
-                    light_view_projection,
+                    cascade_shadow,
                 );
             }
         }
@@ -163,7 +163,7 @@ struct PbrUniform {
     _directional_light: [f32; 4],
     _ambient_light: [f32; 4],
     _inverse_matrix: [f32; 16],
-    _light_view_projection: [f32; 16],
+    _cascade_shadow: [f32; shadow::DIRECTIONAL_CASCADE_UNIFORM_FLOATS],
     _buffer_type: [f32; 4],
     _camera_position: [f32; 4],
     _emissive: [f32; 4],
@@ -299,7 +299,7 @@ pub fn create_forward_pbr_shader_context(
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         multisampled: false,
-                        view_dimension: wgpu::TextureViewDimension::D2,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
                         sample_type: wgpu::TextureSampleType::Depth,
                     },
                     count: None,
@@ -331,9 +331,7 @@ pub fn create_forward_pbr_shader_context(
             wgpu::BindGroupEntry {
                 binding: 0,
                 resource: wgpu::BindingResource::TextureView(
-                    &shadow_resource
-                        .shadow_texture
-                        .create_view(&wgpu::TextureViewDescriptor::default()),
+                    &shadow_resource.shadow_array_view,
                 ),
             },
             wgpu::BindGroupEntry {
@@ -408,7 +406,7 @@ fn update_forward_pbr_shading_resource(
     shader_resource: &WebGPUShaderContext,
     scene: &engine::scene::Scene,
     object: &engine::scene::SceneObject,
-    light_view_projection: glam::Mat4,
+    cascade_shadow: [f32; shadow::DIRECTIONAL_CASCADE_UNIFORM_FLOATS],
 ) {
     if object.mesh_rendering_resource.is_none() {
         log::debug!("[Update] Rendering resource is empty");
@@ -635,8 +633,8 @@ fn update_forward_pbr_shading_resource(
             glam::Mat4::perspective_rh(
                 scene_value.parameters.fov_y_degrees.to_radians(),
                 aspect_ratio,
-                0.01,
-                100.0,
+                shadow::CAMERA_NEAR,
+                shadow::CAMERA_FAR,
             );
         let transform_matrix: glam::Mat4 = projection_matrix * view_matrix * model_matrix;
 
@@ -657,7 +655,7 @@ fn update_forward_pbr_shading_resource(
         uniform_total.extend_from_slice(&[directional_intensity]);
         uniform_total.extend_from_slice(&ambient);
         uniform_total.extend_from_slice(&inverse_projection.to_cols_array().to_vec());
-        uniform_total.extend_from_slice(&light_view_projection.to_cols_array());
+        uniform_total.extend_from_slice(&cascade_shadow);
         uniform_total.extend_from_slice(&[
             scene_value.parameters.forward_debug_type as f32,
             0.0,

@@ -1,22 +1,32 @@
 use crate::engine;
 use crate::engine::emissive_light;
 use crate::rendering::common;
+use crate::rendering::webgpu::deferred_shading::get_canvas_size;
 use crate::rendering::webgpu::gpu_profiler::GpuPassGroup;
 use crate::rendering::webgpu::{WebGPUInterface, WebGPUUniqueResources, WEBGPU_CULL_MODE};
 
-pub const SHADOW_MAP_SIZE: u32 = 4096;
 pub const SHADOW_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-const SHADOW_CAMERA_MAX_DISTANCE: f32 = 20.0;
-const SHADOW_CAMERA_BACKWARD_MARGIN: f32 = -0.25;
+pub const CAMERA_NEAR: f32 = 0.01;
+pub const CAMERA_FAR: f32 = 100.0;
+// Must match SHADOW_CASCADE_COUNT in pbr_common.wgsl
+pub const DIRECTIONAL_CASCADE_COUNT: usize = 3;
+pub const DIRECTIONAL_CASCADE_MAP_SIZE: u32 = 4096;
+// cascade view-projections, split distances (xyz, w unused) and camera forward (xyz, w unused)
+pub const DIRECTIONAL_CASCADE_UNIFORM_FLOATS: usize = 16 * DIRECTIONAL_CASCADE_COUNT + 8;
+const DIRECTIONAL_CASCADE_SPLIT_LAMBDA: f32 = 0.5;
+const DIRECTIONAL_LIGHT_NEAR: f32 = 0.01;
+// Distance the light is placed in front of each cascade so casters between the light and the scene are included
+const DIRECTIONAL_LIGHT_CASTER_MARGIN: f32 = 100.0;
 
 pub struct WebGPUShadowResource {
-    pub shadow_texture: wgpu::Texture,
+    pub _shadow_texture: wgpu::Texture,
+    pub shadow_array_view: wgpu::TextureView,
+    pub cascade_layer_views: Vec<wgpu::TextureView>,
     pub shadow_sampler: wgpu::Sampler,
     pub render_pipeline: wgpu::RenderPipeline,
     pub bind_group_layout: wgpu::BindGroupLayout,
-    pub light_view_projection: glam::Mat4,
-    // last computed directional light matrix and the inputs it was computed from
-    pub light_view_cache: Option<(LightViewKey, glam::Mat4)>,
+    pub cascade_view_projections: [glam::Mat4; DIRECTIONAL_CASCADE_COUNT],
+    pub cascade_uniform_values: [f32; DIRECTIONAL_CASCADE_UNIFORM_FLOATS],
     // emissive light shadow maps: one layer per light
     pub _point_shadow_texture: wgpu::Texture,
     pub point_shadow_array_view: wgpu::TextureView,
@@ -40,49 +50,60 @@ pub fn shadow_pass(
     if scene.parameters.light_parameters.directional_light_intensity <= 0.0 {
         return;
     }
-    let light_view_projection = cached_light_view_projection(scene, shadow_resource);
-    shadow_resource.light_view_projection = light_view_projection;
+    let (canvas_width, canvas_height) = get_canvas_size();
+    let aspect_ratio = canvas_width as f32 / canvas_height as f32;
+    let (cascade_view_projections, split_distances) = compute_cascades(scene, aspect_ratio);
+    let camera_forward = scene.parameters.eye_direction.normalize_or_zero();
+    shadow_resource.cascade_view_projections = cascade_view_projections;
+    shadow_resource.cascade_uniform_values = build_cascade_uniform_values(
+        &cascade_view_projections,
+        &split_distances,
+        camera_forward,
+    );
+    let shadow_resource = &*shadow_resource;
 
-    let shadow_view = shadow_resource
-        .shadow_texture
-        .create_view(&wgpu::TextureViewDescriptor::default());
+    for cascade_index in 0..DIRECTIONAL_CASCADE_COUNT {
+        // the GPU profiler records one pass group per timestamped pass, so only the first cascade is timed
+        let timestamp_writes = if cascade_index == 0 {
+            interface.gpu_profiler.timestamp_writes(GpuPassGroup::Shadow)
+        } else {
+            None
+        };
 
-    let mut shadow_render_pass = command_encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("Directional shadow pass"),
-        color_attachments: &[],
-        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-            view: &shadow_view,
-            depth_ops: Some(wgpu::Operations {
-                load: wgpu::LoadOp::Clear(1.0),
-                store: wgpu::StoreOp::Store,
+        let mut shadow_render_pass = command_encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Directional shadow pass"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &shadow_resource.cascade_layer_views[cascade_index],
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
             }),
-            stencil_ops: None,
-        }),
-        timestamp_writes: interface.gpu_profiler.timestamp_writes(GpuPassGroup::Shadow),
-        occlusion_query_set: None,
-    });
+            timestamp_writes,
+            occlusion_query_set: None,
+        });
 
-    shadow_render_pass.set_pipeline(&shadow_resource.render_pipeline);
+        shadow_render_pass.set_pipeline(&shadow_resource.render_pipeline);
 
-    for object in scene.objects.iter() {
-        if object.mesh_rendering_resource.is_none() || object.source_mesh.is_none() {
-            continue;
+        for object in scene.objects.iter() {
+            if object.mesh_rendering_resource.is_none() || object.source_mesh.is_none() {
+                continue;
+            }
+
+            update_shadow_mesh_resource(interface, object, shadow_resource, cascade_index);
+
+            let rendering_resource = object.mesh_rendering_resource.as_ref().unwrap().borrow();
+            let (_, cascade_bind_group) = &rendering_resource.shadow_cascade_bindings[cascade_index];
+            shadow_render_pass.set_bind_group(0, cascade_bind_group, &[]);
+            shadow_render_pass.set_index_buffer(
+                rendering_resource.index_buffer.slice(..),
+                wgpu::IndexFormat::Uint32,
+            );
+            shadow_render_pass.set_vertex_buffer(0, rendering_resource.vertex_buffer.slice(..));
+            shadow_render_pass.draw_indexed(0..rendering_resource.index_count, 0, 0..1);
         }
-
-        update_shadow_mesh_resource(interface, object, shadow_resource);
-
-        let rendering_resource = object.mesh_rendering_resource.as_ref().unwrap().borrow();
-        shadow_render_pass.set_bind_group(
-            0,
-            rendering_resource.shadow_bind_group.as_ref().unwrap(),
-            &[],
-        );
-        shadow_render_pass.set_index_buffer(
-            rendering_resource.index_buffer.slice(..),
-            wgpu::IndexFormat::Uint32,
-        );
-        shadow_render_pass.set_vertex_buffer(0, rendering_resource.vertex_buffer.slice(..));
-        shadow_render_pass.draw_indexed(0..rendering_resource.index_count, 0, 0..1);
     }
 }
 
@@ -99,9 +120,9 @@ fn create_shadow_resource(interface: &WebGPUInterface) -> WebGPUShadowResource {
     let shadow_texture = interface.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("Directional Shadow Texture"),
         size: wgpu::Extent3d {
-            width: SHADOW_MAP_SIZE,
-            height: SHADOW_MAP_SIZE,
-            depth_or_array_layers: 1,
+            width: DIRECTIONAL_CASCADE_MAP_SIZE,
+            height: DIRECTIONAL_CASCADE_MAP_SIZE,
+            depth_or_array_layers: DIRECTIONAL_CASCADE_COUNT as u32,
         },
         mip_level_count: 1,
         sample_count: 1,
@@ -110,6 +131,20 @@ fn create_shadow_resource(interface: &WebGPUInterface) -> WebGPUShadowResource {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     });
+    let shadow_array_view = shadow_texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    let cascade_layer_views = (0..DIRECTIONAL_CASCADE_COUNT as u32)
+        .map(|layer| {
+            shadow_texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_array_layer: layer,
+                array_layer_count: Some(1),
+                ..Default::default()
+            })
+        })
+        .collect();
 
     let shadow_sampler = interface.device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("Directional Shadow Sampler"),
@@ -220,12 +255,14 @@ fn create_shadow_resource(interface: &WebGPUInterface) -> WebGPUShadowResource {
         .collect();
 
     WebGPUShadowResource {
-        shadow_texture,
+        _shadow_texture: shadow_texture,
+        shadow_array_view,
+        cascade_layer_views,
         shadow_sampler,
         render_pipeline,
         bind_group_layout,
-        light_view_projection: glam::Mat4::IDENTITY,
-        light_view_cache: None,
+        cascade_view_projections: [glam::Mat4::IDENTITY; DIRECTIONAL_CASCADE_COUNT],
+        cascade_uniform_values: [0.0; DIRECTIONAL_CASCADE_UNIFORM_FLOATS],
         _point_shadow_texture: point_shadow_texture,
         point_shadow_array_view,
         point_shadow_layer_views,
@@ -341,214 +378,162 @@ fn update_shadow_mesh_resource(
     interface: &WebGPUInterface,
     object: &engine::scene::SceneObject,
     shadow_resource: &WebGPUShadowResource,
+    cascade_index: usize,
 ) {
     let mesh_resource = object.mesh_rendering_resource.as_ref().unwrap();
 
-    let needs_init = {
-        let rendering_resource = mesh_resource.borrow();
-        rendering_resource.shadow_uniform_buffer.is_none()
-            || rendering_resource.shadow_bind_group.is_none()
-    };
+    let needs_init = mesh_resource.borrow().shadow_cascade_bindings.is_empty();
 
     if needs_init {
-        let uniform_buffer = interface.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Directional Shadow Uniform Buffer"),
-            size: (std::mem::size_of::<[f32; 16]>() * 2) as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let cascade_bindings: Vec<(wgpu::Buffer, wgpu::BindGroup)> = (0..DIRECTIONAL_CASCADE_COUNT)
+            .map(|_| {
+                let uniform_buffer = interface.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("Directional Shadow Uniform Buffer"),
+                    size: (std::mem::size_of::<[f32; 16]>() * 2) as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
 
-        let bind_group = interface.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Directional Shadow Bind Group"),
-            layout: &shadow_resource.bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform_buffer.as_entire_binding(),
-            }],
-        });
+                let bind_group = interface.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("Directional Shadow Bind Group"),
+                    layout: &shadow_resource.bind_group_layout,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform_buffer.as_entire_binding(),
+                    }],
+                });
 
-        let mut rendering_resource = mesh_resource.borrow_mut();
-        rendering_resource.shadow_uniform_buffer = Some(uniform_buffer);
-        rendering_resource.shadow_bind_group = Some(bind_group);
+                (uniform_buffer, bind_group)
+            })
+            .collect();
+
+        mesh_resource.borrow_mut().shadow_cascade_bindings = cascade_bindings;
     }
 
     let y_to_z_mat = glam::Mat4::from_axis_angle(glam::Vec3::X, std::f32::consts::PI / 2.0);
     let model_matrix = y_to_z_mat * glam::Mat4::from_cols_array_2d(&object.world_transform);
 
     let mut uniform_total = model_matrix.to_cols_array().to_vec();
-    uniform_total.extend_from_slice(&shadow_resource.light_view_projection.to_cols_array());
+    uniform_total.extend_from_slice(
+        &shadow_resource.cascade_view_projections[cascade_index].to_cols_array(),
+    );
 
     let rendering_resource = mesh_resource.borrow();
+    let (uniform_buffer, _) = &rendering_resource.shadow_cascade_bindings[cascade_index];
     interface.queue.write_buffer(
-        rendering_resource.shadow_uniform_buffer.as_ref().unwrap(),
+        uniform_buffer,
         0,
         bytemuck::cast_slice(uniform_total.as_slice()),
     );
 }
 
-fn visit_shadow_world_points(
+fn cascade_split_distances() -> [f32; DIRECTIONAL_CASCADE_COUNT] {
+    let mut splits = [0.0; DIRECTIONAL_CASCADE_COUNT];
+    for (index, split) in splits.iter_mut().enumerate() {
+        let ratio = (index + 1) as f32 / DIRECTIONAL_CASCADE_COUNT as f32;
+        let logarithmic = CAMERA_NEAR * (CAMERA_FAR / CAMERA_NEAR).powf(ratio);
+        let uniform = CAMERA_NEAR + (CAMERA_FAR - CAMERA_NEAR) * ratio;
+        *split = DIRECTIONAL_CASCADE_SPLIT_LAMBDA * logarithmic
+            + (1.0 - DIRECTIONAL_CASCADE_SPLIT_LAMBDA) * uniform;
+    }
+    splits
+}
+
+// Each cascade is fitted to a bounding sphere of its frustum slice. The sphere only depends on the
+// camera's orientation and slice range, and the light box is snapped to the texel grid, so the shadow edges stay
+// still while the camera translates.
+fn compute_cascades(
     scene: &engine::scene::Scene,
-    mut visit: impl FnMut(glam::Vec3, bool),
+    aspect_ratio: f32,
+) -> (
+    [glam::Mat4; DIRECTIONAL_CASCADE_COUNT],
+    [f32; DIRECTIONAL_CASCADE_COUNT],
 ) {
     let eye = scene.parameters.eye_location;
     let camera_forward = scene.parameters.eye_direction.normalize_or_zero();
+    let view_matrix = glam::Mat4::look_to_rh(eye, camera_forward, glam::Vec3::Z);
+    let fov_y = scene.parameters.fov_y_degrees.to_radians();
 
-    for object in scene.objects.iter() {
-        let Some(source_mesh) = object.source_mesh.as_ref() else {
-            continue;
-        };
-
-        let y_to_z_mat = glam::Mat4::from_axis_angle(glam::Vec3::X, std::f32::consts::PI / 2.0);
-        let model_matrix = y_to_z_mat * glam::Mat4::from_cols_array_2d(&object.world_transform);
-
-        for vertex in source_mesh.borrow().vertices.iter() {
-            let world_position = (model_matrix * glam::Vec4::from_array(vertex._pos)).truncate();
-            let to_point = world_position - eye;
-            let distance = to_point.length();
-            let view_alignment = if distance > 0.0001 {
-                to_point / distance
-            } else {
-                camera_forward
-            };
-            let visible = distance <= SHADOW_CAMERA_MAX_DISTANCE
-                && camera_forward.dot(view_alignment) >= SHADOW_CAMERA_BACKWARD_MARGIN;
-            visit(world_position, visible);
-        }
+    let mut light_direction =
+        glam::Vec3::from_array(scene.parameters.light_parameters.directional_light_angle)
+            .normalize_or_zero();
+    if light_direction.length_squared() <= 0.000001 {
+        light_direction = glam::Vec3::new(-0.5, -1.0, -1.0).normalize();
     }
-}
-
-#[derive(PartialEq)]
-pub struct LightViewKey {
-    eye_location: [f32; 3],
-    eye_direction: [f32; 3],
-    directional_light_angle: [f32; 3],
-    objects: Vec<([[f32; 4]; 4], Option<usize>)>,
-}
-
-impl LightViewKey {
-    fn new(scene: &engine::scene::Scene) -> Self {
-        Self {
-            eye_location: scene.parameters.eye_location.to_array(),
-            eye_direction: scene.parameters.eye_direction.to_array(),
-            directional_light_angle: scene.parameters.light_parameters.directional_light_angle,
-            objects: scene
-                .objects
-                .iter()
-                .map(|object| {
-                    let mesh_id = object
-                        .source_mesh
-                        .as_ref()
-                        .map(|mesh| std::rc::Rc::as_ptr(mesh) as usize);
-                    (object.world_transform, mesh_id)
-                })
-                .collect(),
-        }
-    }
-}
-
-fn cached_light_view_projection(
-    scene: &engine::scene::Scene,
-    shadow_resource: &mut WebGPUShadowResource,
-) -> glam::Mat4 {
-    let key = LightViewKey::new(scene);
-    if let Some((cached_key, matrix)) = &shadow_resource.light_view_cache {
-        if *cached_key == key {
-            return *matrix;
-        }
-    }
-    let matrix = compute_light_view_projection(scene);
-    shadow_resource.light_view_cache = Some((key, matrix));
-    matrix
-}
-
-pub fn compute_light_view_projection(scene: &engine::scene::Scene) -> glam::Mat4 {
-    let scene_value = scene;
-    let mut directional = glam::Vec3::from_array(
-        scene_value
-            .parameters
-            .light_parameters
-            .directional_light_angle,
-    )
-    .normalize_or_zero();
-
-    if directional.length_squared() <= 0.000001 {
-        directional = glam::Vec3::new(-0.5, -1.0, -1.0).normalize();
-    }
-
-    let mut point_count = 0usize;
-    let mut has_visible = false;
-    visit_shadow_world_points(scene_value, |_, visible| {
-        point_count += 1;
-        has_visible |= visible;
-    });
-
-    if point_count == 0 {
-        return glam::Mat4::IDENTITY;
-    }
-
-    let mut bounds_min = glam::Vec3::splat(f32::INFINITY);
-    let mut bounds_max = glam::Vec3::splat(f32::NEG_INFINITY);
-    visit_shadow_world_points(scene_value, |point, visible| {
-        if has_visible && !visible {
-            return;
-        }
-        bounds_min = bounds_min.min(point);
-        bounds_max = bounds_max.max(point);
-    });
-
-    let center = (bounds_min + bounds_max) * 0.5;
-    let radius = (bounds_max - bounds_min).length().max(1.0) * 0.5;
-    let light_position = center - directional * (radius * 2.0 + 1.0);
-    let up = if directional.dot(glam::Vec3::Z).abs() > 0.95 {
+    let light_up = if light_direction.dot(glam::Vec3::Z).abs() > 0.95 {
         glam::Vec3::Y
     } else {
         glam::Vec3::Z
     };
 
-    let light_view = glam::Mat4::look_at_rh(light_position, center, up);
+    let split_distances = cascade_split_distances();
+    let mut view_projections = [glam::Mat4::IDENTITY; DIRECTIONAL_CASCADE_COUNT];
+    let mut slice_near = CAMERA_NEAR;
+    for (cascade_index, &slice_far) in split_distances.iter().enumerate() {
+        let slice_projection = glam::Mat4::perspective_rh(fov_y, aspect_ratio, slice_near, slice_far);
+        let inverse_slice = (slice_projection * view_matrix).inverse();
 
-    let mut light_min = glam::Vec3::splat(f32::INFINITY);
-    let mut light_max = glam::Vec3::splat(f32::NEG_INFINITY);
-    visit_shadow_world_points(scene_value, |point, visible| {
-        if has_visible && !visible {
-            return;
+        let mut corners = [glam::Vec3::ZERO; 8];
+        let mut corner_index = 0;
+        for x in [-1.0f32, 1.0] {
+            for y in [-1.0f32, 1.0] {
+                for z in [0.0f32, 1.0] {
+                    let corner = inverse_slice * glam::Vec4::new(x, y, z, 1.0);
+                    corners[corner_index] = corner.truncate() / corner.w;
+                    corner_index += 1;
+                }
+            }
         }
-        let light_space_point = light_view.transform_point3(point);
-        light_min = light_min.min(light_space_point);
-        light_max = light_max.max(light_space_point);
-    });
 
-    let xy_padding = 0.5;
-    let z_padding = 5.0;
-    light_min.x -= xy_padding;
-    light_min.y -= xy_padding;
-    light_max.x += xy_padding;
-    light_max.y += xy_padding;
+        let center = corners.iter().copied().sum::<glam::Vec3>() / corners.len() as f32;
+        let radius = corners
+            .iter()
+            .map(|corner| corner.distance(center))
+            .fold(0.0, f32::max);
+        // quantized so the box size only changes in steps
+        let radius = (radius * 16.0).ceil() / 16.0;
 
-    let extent_x = (light_max.x - light_min.x).max(1.0);
-    let extent_y = (light_max.y - light_min.y).max(1.0);
-    let center_x = (light_min.x + light_max.x) * 0.5;
-    let center_y = (light_min.y + light_max.y) * 0.5;
-    let texel_size_x = extent_x / SHADOW_MAP_SIZE as f32;
-    let texel_size_y = extent_y / SHADOW_MAP_SIZE as f32;
-    let snapped_center_x = (center_x / texel_size_x).round() * texel_size_x;
-    let snapped_center_y = (center_y / texel_size_y).round() * texel_size_y;
+        let light_position =
+            center - light_direction * (radius + DIRECTIONAL_LIGHT_CASTER_MARGIN);
+        let light_view = glam::Mat4::look_at_rh(light_position, center, light_up);
 
-    light_min.x = snapped_center_x - extent_x * 0.5;
-    light_max.x = snapped_center_x + extent_x * 0.5;
-    light_min.y = snapped_center_y - extent_y * 0.5;
-    light_max.y = snapped_center_y + extent_y * 0.5;
+        let texel_size = 2.0 * radius / DIRECTIONAL_CASCADE_MAP_SIZE as f32;
+        let center_light = light_view.transform_point3(center);
+        let snapped_x = (center_light.x / texel_size).round() * texel_size;
+        let snapped_y = (center_light.y / texel_size).round() * texel_size;
+        let light_projection = glam::Mat4::orthographic_rh(
+            snapped_x - radius,
+            snapped_x + radius,
+            snapped_y - radius,
+            snapped_y + radius,
+            DIRECTIONAL_LIGHT_NEAR,
+            -center_light.z + radius,
+        );
 
-    let near = (-light_max.z - z_padding).max(0.1);
-    let far = (-light_min.z + z_padding).max(near + 0.1);
-    let light_projection = glam::Mat4::orthographic_rh(
-        light_min.x,
-        light_max.x,
-        light_min.y,
-        light_max.y,
-        near,
-        far,
-    );
+        view_projections[cascade_index] = light_projection * light_view;
+        slice_near = slice_far;
+    }
 
-    light_projection * light_view
+    (view_projections, split_distances)
 }
+
+// Layout must match `cascade_view_projection`, `cascade_splits` and `cascade_camera_forward` in the PBR shaders.
+fn build_cascade_uniform_values(
+    view_projections: &[glam::Mat4; DIRECTIONAL_CASCADE_COUNT],
+    split_distances: &[f32; DIRECTIONAL_CASCADE_COUNT],
+    camera_forward: glam::Vec3,
+) -> [f32; DIRECTIONAL_CASCADE_UNIFORM_FLOATS] {
+    let mut values = [0.0; DIRECTIONAL_CASCADE_UNIFORM_FLOATS];
+    for (index, view_projection) in view_projections.iter().enumerate() {
+        values[index * 16..(index + 1) * 16].copy_from_slice(&view_projection.to_cols_array());
+    }
+    let splits_offset = 16 * DIRECTIONAL_CASCADE_COUNT;
+    values[splits_offset..splits_offset + DIRECTIONAL_CASCADE_COUNT]
+        .copy_from_slice(split_distances);
+    let forward_offset = splits_offset + 4;
+    values[forward_offset..forward_offset + 3].copy_from_slice(&camera_forward.to_array());
+    values
+}
+
+
+

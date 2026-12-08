@@ -3,7 +3,9 @@ struct Uniform
     directional_light     : vec4<f32>,
     ambient_light         : vec4<f32>,
     camera_position       : vec4<f32>,
-    light_view_projection : mat4x4<f32>,
+    cascade_view_projection : array<mat4x4<f32>, SHADOW_CASCADE_COUNT>,
+    cascade_splits        : vec4<f32>,
+    cascade_camera_forward : vec4<f32>,
     inv_view_projection   : mat4x4<f32>,
     debug_params          : vec4<f32>,
     emissive_light_count  : vec4<f32>,
@@ -18,7 +20,7 @@ struct Uniform
 @group(1) @binding(0) var<uniform>  u_differd       : Uniform;
 // per-material params: x = clearcoat intensity, y = clearcoat roughness, z = emissive flag (indexed by GBuffer material id)
 @group(1) @binding(1) var<storage, read> material_params : array<vec4<f32>>;
-@group(2) @binding(0) var           t_shadow_map    : texture_depth_2d;
+@group(2) @binding(0) var           t_shadow_map    : texture_depth_2d_array;
 @group(2) @binding(1) var           s_shadow_map    : sampler_comparison;
 @group(2) @binding(2) var           t_point_shadow_maps : texture_depth_2d_array;
 // diffuse indirect light (rgb, already weighted by albedo) and screen space ambient occlusion (a)
@@ -94,7 +96,7 @@ fn light_radiance() -> f32
 
 fn shadow_visibility_for(s : Surface, light : vec3<f32>) -> f32
 {
-  return sample_directional_shadow(t_shadow_map, s_shadow_map, u_differd.light_view_projection, s.position, s.normal, light);
+  return sample_directional_shadow(t_shadow_map, s_shadow_map, u_differd.cascade_view_projection, u_differd.cascade_splits, u_differd.camera_position.xyz, u_differd.cascade_camera_forward.xyz, s.position, s.normal, light);
 }
 
 // direct light multiplied by radiance and shadow visibility. The clear coat layer attenuates the base layer and adds its own specular.

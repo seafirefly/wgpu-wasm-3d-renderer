@@ -148,15 +148,20 @@ fn pbr_ambient_diffuse_lighting(
   return kd * albedo * ambient_irradiance / PI;
 }
 
-// light_direction: direction towards the light. Returns 1.0 when fully lit.
-fn sample_directional_shadow(
-  t_shadow_map : texture_depth_2d,
+const SHADOW_CASCADE_COUNT : u32 = 3u;
+// fraction of each cascade's depth range over which it blends into the next (or fades out for the last)
+const SHADOW_CASCADE_BLEND_FRACTION : f32 = 0.1;
+
+// Visibility from one cascade. Returns (visibility, inside) where inside is 1.0 when the point is covered by the cascade.
+fn sample_shadow_cascade(
+  t_shadow_map : texture_depth_2d_array,
   s_shadow_map : sampler_comparison,
   light_view_projection : mat4x4<f32>,
+  cascade : u32,
   world_position : vec3<f32>,
   normal : vec3<f32>,
   light_direction : vec3<f32>,
-) -> f32
+) -> vec2<f32>
 {
   let shadow_clip = light_view_projection * vec4<f32>(world_position, 1.0);
   let safe_w = max(abs(shadow_clip.w), 0.000001);
@@ -181,13 +186,47 @@ fn sample_directional_shadow(
     for (var x = -2; x <= 2; x++) {
       let offset = vec2<f32>(f32(x), f32(y)) * SHADOW_FILTER_RADIUS * texel_size;
       let weight = kernel_1d[x + 2] * kernel_1d[y + 2];
-      shadow_sample += textureSampleCompare(t_shadow_map, s_shadow_map, shadow_uv + offset, shadow_depth) * weight;
+      shadow_sample += textureSampleCompare(t_shadow_map, s_shadow_map, shadow_uv + offset, cascade, shadow_depth) * weight;
     }
   }
   shadow_sample /= 256.0;
 
-  return 1.0 - valid_shadow + shadow_sample * valid_shadow;
+  return vec2<f32>(1.0 - valid_shadow + shadow_sample * valid_shadow, valid_shadow);
 }
+
+// light_direction: direction towards the light. Returns 1.0 when fully lit.
+// Cascades are selected by view depth; near each cascade's far end the shadow blends into the next cascade,
+// and beyond the last cascade (the camera far distance) the surface is treated as lit.
+fn sample_directional_shadow(
+  t_shadow_map : texture_depth_2d_array,
+  s_shadow_map : sampler_comparison,
+  cascade_view_projection : array<mat4x4<f32>, SHADOW_CASCADE_COUNT>,
+  cascade_splits : vec4<f32>,
+  camera_position : vec3<f32>,
+  camera_forward : vec3<f32>,
+  world_position : vec3<f32>,
+  normal : vec3<f32>,
+  light_direction : vec3<f32>,
+) -> f32
+{
+  let view_depth = dot(world_position - camera_position, camera_forward);
+  var cascade = 0u;
+  cascade += select(0u, 1u, view_depth > cascade_splits.x);
+  cascade += select(0u, 1u, view_depth > cascade_splits.y);
+  let last_cascade = SHADOW_CASCADE_COUNT - 1u;
+  let next_cascade = min(cascade + 1u, last_cascade);
+
+  // both cascades are sampled unconditionally so the texture sampling stays in uniform control flow
+  let current = sample_shadow_cascade(t_shadow_map, s_shadow_map, cascade_view_projection[cascade], cascade, world_position, normal, light_direction);
+  let next = sample_shadow_cascade(t_shadow_map, s_shadow_map, cascade_view_projection[next_cascade], next_cascade, world_position, normal, light_direction);
+
+  let cascade_end = cascade_splits[cascade];
+  let blend = smoothstep(cascade_end * (1.0 - SHADOW_CASCADE_BLEND_FRACTION), cascade_end, view_depth);
+  let is_last = f32(cascade == last_cascade);
+  let blended = mix(current.x, next.x, blend * next.y * (1.0 - is_last));
+  return mix(blended, 1.0, blend * is_last);
+}
+
 
 const MAX_EMISSIVE_LIGHTS : u32 = 4u;
 

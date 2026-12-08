@@ -577,7 +577,7 @@ struct DeferredUniform {
     _directional_light: [f32; 4],
     _ambient_light: [f32; 4],
     _camera_position: [f32; 4],
-    _light_view_projection: [f32; 16],
+    _cascade_shadow: [f32; crate::rendering::webgpu::shadow::DIRECTIONAL_CASCADE_UNIFORM_FLOATS],
     _inv_view_projection: [f32; 16],
     _debug: [f32; 4],
     _emissive_light_count: [f32; 4],
@@ -792,7 +792,7 @@ fn create_deferred_shading_context(
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Depth,
-                        view_dimension: wgpu::TextureViewDimension::D2,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
                         multisampled: false,
                     },
                     count: None,
@@ -823,11 +823,7 @@ fn create_deferred_shading_context(
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(
-                        &shadow_resource
-                            .shadow_texture
-                            .create_view(&wgpu::TextureViewDescriptor::default()),
-                    ),
+                    resource: wgpu::BindingResource::TextureView(&shadow_resource.shadow_array_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -1076,8 +1072,8 @@ fn update_deferred_shading_buffer(
     let projection_matrix = glam::Mat4::perspective_rh(
         scene_value.parameters.fov_y_degrees.to_radians(),
         aspect_ratio,
-        0.01,
-        100.0,
+        crate::rendering::webgpu::shadow::CAMERA_NEAR,
+        crate::rendering::webgpu::shadow::CAMERA_FAR,
     );
     let inv_view_projection = (projection_matrix * view_matrix).inverse();
 
@@ -1086,7 +1082,7 @@ fn update_deferred_shading_buffer(
     uniform_total.extend_from_slice(&[directional_intensity]);
     uniform_total.extend_from_slice(&ambient);
     uniform_total.extend_from_slice(&camera_position);
-    uniform_total.extend_from_slice(&shadow_resource.light_view_projection.to_cols_array());
+    uniform_total.extend_from_slice(&shadow_resource.cascade_uniform_values);
     uniform_total.extend_from_slice(&inv_view_projection.to_cols_array());
     uniform_total.extend_from_slice(&[
         scene_value.parameters.deferred_debug_type as f32,
