@@ -64,7 +64,9 @@ pub async fn main() {
         let mut scene_value = scene.borrow_mut();
         scene_value.objects = objects;
         scene_value.materials = materials;
-        scene_value.parameters.light_parameters = light_parameters;
+        if let Some(light_parameters) = light_parameters {
+            scene_value.parameters.light_parameters = light_parameters;
+        }
         if let Some(camera) = camera {
             scene_value.parameters.eye_location = camera.eye_location;
             scene_value.parameters.eye_direction = camera.eye_direction;

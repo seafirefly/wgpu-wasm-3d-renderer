@@ -224,7 +224,7 @@ pub async fn load_gltf_scene(
 ) -> (
     Vec<engine::scene::SceneObject>,
     Vec<engine::scene::SceneMaterial>,
-    engine::scene::SceneLightParameter,
+    Option<engine::scene::SceneLightParameter>,
     Option<engine::scene::SceneCameraParameter>,
 ) {
     let gltf_text = load_string(file_name)
@@ -266,8 +266,8 @@ pub async fn load_gltf_scene(
 
     let mut out_objects: Vec<engine::scene::SceneObject> = Vec::new();
     let mut out_materials: Vec<engine::scene::SceneMaterial> = Vec::new();
-    let mut out_light_parameters: engine::scene::SceneLightParameter =
-        engine::scene::SceneParameter::new().light_parameters;
+    // None when the file has no directional light, so the caller keeps its current light settings
+    let mut out_light_parameters: Option<engine::scene::SceneLightParameter> = None;
     let mut num_node: u32 = 0;
     let mut num_verts: u32 = 0;
     let mut num_indices: u32 = 0;
@@ -377,9 +377,10 @@ pub async fn load_gltf_scene(
                 // Convert from glTF Y-up to the Z-up world space used by the scene.
                 let y_to_z_rot = glam::Mat3::from_axis_angle(glam::Vec3::X, std::f32::consts::PI / 2.0);
                 let direction = (y_to_z_rot * rotation * glam::Vec3::NEG_Z).normalize_or_zero();
-                out_light_parameters.directional_light_angle = direction.to_array();
-
-                out_light_parameters.directional_light_intensity = light.intensity() / ( 683.0); // convert from lumen to watt
+                let mut light_parameters = engine::scene::SceneParameter::new().light_parameters;
+                light_parameters.directional_light_angle = direction.to_array();
+                light_parameters.directional_light_intensity = light.intensity() / ( 683.0); // convert from lumen to watt
+                out_light_parameters = Some(light_parameters);
                 break;
             }
         }

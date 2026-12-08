@@ -291,7 +291,7 @@ impl SceneParameter {
             // light
             light_parameters: SceneLightParameter {
                 directional_light_angle: [-0.5, -1.0, -1.0],
-                directional_light_intensity: 0.0,
+                directional_light_intensity: 2.0,
                 ambient_light_color: [0.2, 0.2, 0.2, 0.05],
             },
             // scene model
@@ -303,7 +303,7 @@ impl SceneParameter {
             deferred_debug_type: 0,
             background_color: [0.0, 0.0, 0.0, 1.0],
             // sky box
-            is_use_sky_box: true,
+            is_use_sky_box: false,
             sky_box_type: SkyBoxType::default(),
             requested_sky_box_type: None,
             sky_box_resolution: SkyBoxResolution::default(),

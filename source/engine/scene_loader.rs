@@ -12,7 +12,7 @@ pub struct SceneLoadSlot {
         engine::scene::SceneModel,
         Vec<engine::scene::SceneObject>,
         Vec<engine::scene::SceneMaterial>,
-        engine::scene::SceneLightParameter,
+        Option<engine::scene::SceneLightParameter>,
         Option<engine::scene::SceneCameraParameter>,
     )>,
 }
@@ -53,7 +53,7 @@ fn apply_loaded_scene(
     model: engine::scene::SceneModel,
     objects: Vec<engine::scene::SceneObject>,
     materials: Vec<engine::scene::SceneMaterial>,
-    light_parameters: engine::scene::SceneLightParameter,
+    light_parameters: Option<engine::scene::SceneLightParameter>,
     camera: Option<engine::scene::SceneCameraParameter>,
 ) {
     {
@@ -61,7 +61,9 @@ fn apply_loaded_scene(
         scene_value.objects = objects;
         scene_value.materials = materials;
         scene_value.parameters.scene_model = model;
-        scene_value.parameters.light_parameters = light_parameters;
+        if let Some(light_parameters) = light_parameters {
+            scene_value.parameters.light_parameters = light_parameters;
+        }
         if let Some(camera) = camera {
             scene_value.parameters.eye_location = camera.eye_location;
             scene_value.parameters.eye_direction = camera.eye_direction;
