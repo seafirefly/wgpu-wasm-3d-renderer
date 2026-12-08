@@ -48,15 +48,15 @@
 			"camera":0,
 			"name":"Camera",
 			"translation":[
-				0,
+				12,
 				3,
-				14
+				0
 			],
 			"rotation":[
-				-0.021416,
 				0,
+				0.7071068,
 				0,
-				0.999771
+				0.7071068
 			]
 		}
 	],
@@ -65,7 +65,7 @@
 			"name":"Camera",
 			"type":"perspective",
 			"perspective":{
-				"yfov":0.6981317007977318,
+				"yfov":1.0471975511965976,
 				"znear":0.1,
 				"zfar":1000
 			}
