@@ -58,13 +58,18 @@ pub async fn main() {
     let scene: Shared<engine::scene::Scene> = Shared::new(RefCell::new(scene));
 
     // Load .gltf file and initialize scene objects and materials
-    let (objects, materials, light_parameters) =
+    let (objects, materials, light_parameters, camera) =
         engine::asset_loader::load_gltf_scene(engine::scene::SceneModel::default().path()).await;
     {
         let mut scene_value = scene.borrow_mut();
         scene_value.objects = objects;
         scene_value.materials = materials;
         scene_value.parameters.light_parameters = light_parameters;
+        if let Some(camera) = camera {
+            scene_value.parameters.eye_location = camera.eye_location;
+            scene_value.parameters.eye_direction = camera.eye_direction;
+            scene_value.parameters.fov_y_degrees = camera.fov_y_degrees;
+        }
         scene_value.emissive_lights = engine::emissive_light::collect_emissive_lights(&scene_value);
     }
 

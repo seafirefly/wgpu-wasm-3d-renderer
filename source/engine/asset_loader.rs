@@ -225,6 +225,7 @@ pub async fn load_gltf_scene(
     Vec<engine::scene::SceneObject>,
     Vec<engine::scene::SceneMaterial>,
     engine::scene::SceneLightParameter,
+    Option<engine::scene::SceneCameraParameter>,
 ) {
     let gltf_text = load_string(file_name)
         .await
@@ -384,6 +385,25 @@ pub async fn load_gltf_scene(
         }
     }
 
+    // Extract first perspective camera from glTF nodes and apply its world pose.
+    let mut out_camera: Option<engine::scene::SceneCameraParameter> = None;
+    for node in gltf.nodes() {
+        let Some(camera) = node.camera() else {
+            continue;
+        };
+        let gltf::camera::Projection::Perspective(perspective) = camera.projection() else {
+            continue;
+        };
+        let world_transform = glam::Mat4::from_cols_array_2d(
+            &out_objects.get(node.index()).unwrap().world_transform,
+        );
+        out_camera = Some(camera_from_world_transform(
+            world_transform,
+            perspective.yfov(),
+        ));
+        break;
+    }
+
     log::debug!(
         "\n {} \n nodes : {}\n verts : {},\n tris  : {},\n mat   : {}",
         &file_name,
@@ -393,7 +413,21 @@ pub async fn load_gltf_scene(
         out_materials.len()
     );
 
-    return (out_objects, out_materials, out_light_parameters);
+    return (out_objects, out_materials, out_light_parameters, out_camera);
+}
+
+// glTF cameras look down their local -Z axis. Convert the pose from glTF Y-up to the Z-up render space.
+fn camera_from_world_transform(
+    world_transform: glam::Mat4,
+    yfov_radians: f32,
+) -> engine::scene::SceneCameraParameter {
+    let (_, rotation, translation) = world_transform.to_scale_rotation_translation();
+    let y_to_z_rot = glam::Mat3::from_axis_angle(glam::Vec3::X, std::f32::consts::PI / 2.0);
+    engine::scene::SceneCameraParameter {
+        eye_location: y_to_z_rot * translation,
+        eye_direction: (y_to_z_rot * (rotation * glam::Vec3::NEG_Z)).normalize_or_zero(),
+        fov_y_degrees: yfov_radians.to_degrees(),
+    }
 }
 
 pub async fn load_hdr_file(file_name: &str) -> (Vec<half::f16>, u32, u32) {

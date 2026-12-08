@@ -12,7 +12,8 @@
 		{
 			"name":"Scene",
 			"nodes":[
-				3
+				3,
+				4
 			]
 		}
 	],
@@ -42,6 +43,32 @@
 				2
 			],
 			"name":"teapot_root"
+		},
+		{
+			"camera":0,
+			"name":"Camera",
+			"translation":[
+				0,
+				3,
+				14
+			],
+			"rotation":[
+				-0.021416,
+				0,
+				0,
+				0.999771
+			]
+		}
+	],
+	"cameras":[
+		{
+			"name":"Camera",
+			"type":"perspective",
+			"perspective":{
+				"yfov":0.6981317007977318,
+				"znear":0.1,
+				"zfar":1000
+			}
 		}
 	],
 	"materials":[

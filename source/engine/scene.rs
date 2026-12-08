@@ -252,6 +252,14 @@ pub struct SceneLightParameter{
     pub ambient_light_color: [f32; 4],
 }
 
+// Camera pose read from a glTF file, in render space (Z-up)
+#[derive(Clone, Copy, PartialEq)]
+pub struct SceneCameraParameter {
+    pub eye_location: glam::Vec3,
+    pub eye_direction: glam::Vec3,
+    pub fov_y_degrees: f32,
+}
+
 // Initializer
 
 impl Scene {

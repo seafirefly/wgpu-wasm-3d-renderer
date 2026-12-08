@@ -13,6 +13,7 @@ pub struct SceneLoadSlot {
         Vec<engine::scene::SceneObject>,
         Vec<engine::scene::SceneMaterial>,
         engine::scene::SceneLightParameter,
+        Option<engine::scene::SceneCameraParameter>,
     )>,
 }
 
@@ -53,6 +54,7 @@ fn apply_loaded_scene(
     objects: Vec<engine::scene::SceneObject>,
     materials: Vec<engine::scene::SceneMaterial>,
     light_parameters: engine::scene::SceneLightParameter,
+    camera: Option<engine::scene::SceneCameraParameter>,
 ) {
     {
         let mut scene_value = scene.borrow_mut();
@@ -60,6 +62,11 @@ fn apply_loaded_scene(
         scene_value.materials = materials;
         scene_value.parameters.scene_model = model;
         scene_value.parameters.light_parameters = light_parameters;
+        if let Some(camera) = camera {
+            scene_value.parameters.eye_location = camera.eye_location;
+            scene_value.parameters.eye_direction = camera.eye_direction;
+            scene_value.parameters.fov_y_degrees = camera.fov_y_degrees;
+        }
         scene_value.emissive_lights = engine::emissive_light::collect_emissive_lights(&scene_value);
     }
     engine::scene::batch_objects(scene);
@@ -85,7 +92,7 @@ pub fn update_scene_model(
     load_slot: &Shared<SceneLoadSlot>,
 ) {
     let finished = load_slot.borrow_mut().finished.take();
-    if let Some((model, objects, materials, light_parameters)) = finished {
+    if let Some((model, objects, materials, light_parameters, camera)) = finished {
         load_slot.borrow_mut().loading = false;
         apply_loaded_scene(
             interface,
@@ -94,6 +101,7 @@ pub fn update_scene_model(
             objects,
             materials,
             light_parameters,
+            camera,
         );
     }
 
@@ -110,8 +118,9 @@ pub fn update_scene_model(
     load_slot.borrow_mut().loading = true;
     let load_slot = load_slot.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        let (objects, materials, light_parameters) =
+        let (objects, materials, light_parameters, camera) =
             engine::asset_loader::load_gltf_scene(model.path()).await;
-        load_slot.borrow_mut().finished = Some((model, objects, materials, light_parameters));
+        load_slot.borrow_mut().finished =
+            Some((model, objects, materials, light_parameters, camera));
     });
 }
